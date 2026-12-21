@@ -1,0 +1,19 @@
+{
+  "name": "Reels",
+  "short_name": "Reels",
+  "description": "Vertical swipeable media reel feed for Danbooru and Gelbooru",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#070709",
+  "theme_color": "#09090b",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
