@@ -1,17 +1,43 @@
 import { useEffect, useState } from 'react';
-import { Plus, Search, Sparkles, Tag, X } from 'lucide-react';
+import { Plus, Search, Sparkles, Star, Tag, X } from 'lucide-react';
 import type { ApiCredentials, ContentMode, SourceName, TagSuggestion } from '../types';
 import { fetchTagSuggestions, optimizeSearchQuery } from '../api';
 
 const RECENT_TAGS_KEY = 'booru-reels-recent-tags';
+const FAVORITE_TAGS_KEY = 'booru-reels-favorite-tags';
+const RECENT_SEARCHES_KEY = 'booru-reels-recent-searches';
+const FAVORITE_SEARCHES_KEY = 'booru-reels-favorite-searches';
 const MAX_RECENT_TAGS = 100;
+const MAX_SAVED_SEARCHES = 50;
 
-function loadRecentTags(): string[] {
+function loadSavedTags(key: string): string[] {
   try {
-    const raw = localStorage.getItem(RECENT_TAGS_KEY);
+    const raw = localStorage.getItem(key);
     const parsed: unknown = raw ? JSON.parse(raw) : [];
     return Array.isArray(parsed)
-      ? parsed.filter((tag): tag is string => typeof tag === 'string').slice(0, MAX_RECENT_TAGS)
+      ? Array.from(new Set(parsed.filter((tag): tag is string => typeof tag === 'string'))).slice(
+          0,
+          MAX_RECENT_TAGS
+        )
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function loadRecentTags(): string[] {
+  return loadSavedTags(RECENT_TAGS_KEY);
+}
+
+function loadSearches(key: string): string[] {
+  try {
+    const raw = localStorage.getItem(key);
+    const parsed: unknown = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed)
+      ? Array.from(new Set(parsed.filter((search): search is string => typeof search === 'string'))).slice(
+          0,
+          MAX_SAVED_SEARCHES
+        )
       : [];
   } catch {
     return [];
@@ -36,7 +62,6 @@ interface SearchSheetProps {
   onClearWatched: () => void;
   onApplySearch: (newQuery: string) => void;
   onToggleSource: (source: SourceName) => void;
-  onUpdateCreds: (creds: ApiCredentials) => void;
 }
 
 const SFW_QUICK = ['scenery', 'original', 'catgirl', 'sunset', 'cyberpunk', 'sky'];
@@ -53,13 +78,19 @@ export function SearchSheet({
   onClearWatched,
   onApplySearch,
   onToggleSource,
-  onUpdateCreds,
 }: SearchSheetProps) {
   const [draft, setDraft] = useState(query);
   const [suggestions, setSuggestions] = useState<TagSuggestion[]>([]);
   const [tagDraft, setTagDraft] = useState('');
   const [tagSuggestions, setTagSuggestions] = useState<TagSuggestion[]>([]);
   const [recentTags, setRecentTags] = useState<string[]>(loadRecentTags);
+  const [favoriteTags, setFavoriteTags] = useState<string[]>(() => loadSavedTags(FAVORITE_TAGS_KEY));
+  const [recentSearches, setRecentSearches] = useState<string[]>(() =>
+    loadSearches(RECENT_SEARCHES_KEY)
+  );
+  const [favoriteSearches, setFavoriteSearches] = useState<string[]>(() =>
+    loadSearches(FAVORITE_SEARCHES_KEY)
+  );
   const [addedTags, setAddedTags] = useState<string[]>([]);
   const [mainSuggestionSelected, setMainSuggestionSelected] = useState(false);
   const [optimizing, setOptimizing] = useState(false);
@@ -95,8 +126,14 @@ export function SearchSheet({
       return;
     }
 
-    const localMatches = recentTags
-      .filter((tag) => tag.toLowerCase().startsWith(term))
+    const localNames = new Set<string>();
+    const localMatches = [...favoriteTags, ...recentTags]
+      .filter((tag) => {
+        const key = tag.toLowerCase();
+        if (!key.startsWith(term) || localNames.has(key)) return false;
+        localNames.add(key);
+        return true;
+      })
       .map((name) => ({ name, count: 0 }));
     setTagSuggestions(localMatches.slice(0, 8));
     if (term.length < 2) return;
@@ -123,7 +160,7 @@ export function SearchSheet({
       cancelled = true;
       clearTimeout(id);
     };
-  }, [tagDraft, open, creds, recentTags]);
+  }, [tagDraft, open, creds, recentTags, favoriteTags]);
 
   if (!open) return null;
 
@@ -145,6 +182,86 @@ export function SearchSheet({
 
   const rememberTag = (tag: string) => rememberTags([tag]);
 
+  const rememberSearch = (search: string) => {
+    const normalized = search.trim();
+    if (!normalized) return;
+    const next = [
+      normalized,
+      ...recentSearches.filter((recent) => recent.toLowerCase() !== normalized.toLowerCase()),
+    ].slice(0, MAX_SAVED_SEARCHES);
+    setRecentSearches(next);
+    try {
+      localStorage.setItem(RECENT_SEARCHES_KEY, JSON.stringify(next));
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const removeRecentSearch = (search: string) => {
+    const next = recentSearches.filter((recent) => recent !== search);
+    setRecentSearches(next);
+    try {
+      localStorage.setItem(RECENT_SEARCHES_KEY, JSON.stringify(next));
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const clearRecentSearches = () => {
+    setRecentSearches([]);
+    try {
+      localStorage.removeItem(RECENT_SEARCHES_KEY);
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const toggleFavoriteSearch = (search: string) => {
+    const next = favoriteSearches.some((favorite) => favorite.toLowerCase() === search.toLowerCase())
+      ? favoriteSearches.filter((favorite) => favorite.toLowerCase() !== search.toLowerCase())
+      : [search, ...favoriteSearches].slice(0, MAX_SAVED_SEARCHES);
+    setFavoriteSearches(next);
+    try {
+      localStorage.setItem(FAVORITE_SEARCHES_KEY, JSON.stringify(next));
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const selectSearch = (search: string) => {
+    setDraft(search);
+    setAddedTags([]);
+    setMainSuggestionSelected(true);
+  };
+
+  const toggleFavoriteTag = (tag: string) => {
+    const next = favoriteTags.some((favorite) => favorite.toLowerCase() === tag.toLowerCase())
+      ? favoriteTags.filter((favorite) => favorite.toLowerCase() !== tag.toLowerCase())
+      : [tag, ...favoriteTags].slice(0, MAX_RECENT_TAGS);
+    setFavoriteTags(next);
+    try {
+      localStorage.setItem(FAVORITE_TAGS_KEY, JSON.stringify(next));
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const appendTag = (value: string) => {
+    const tag = value.trim().replace(/\s+/g, '_');
+    if (!tag) return;
+
+    const currentTags = draft.trim().split(/\s+/).filter(Boolean);
+    if (!currentTags.some((current) => current.toLowerCase() === tag.toLowerCase())) {
+      setDraft([...currentTags, tag].join(' '));
+      setAddedTags((previous) =>
+        previous.some((added) => added.toLowerCase() === tag.toLowerCase())
+          ? previous
+          : [...previous, tag]
+      );
+    }
+    rememberTag(tag);
+  };
+
   const pickSuggestion = (tagName: string) => {
     setSuggestions([]);
     rememberTag(tagName);
@@ -154,15 +271,7 @@ export function SearchSheet({
   };
 
   const addTag = () => {
-    const tag = tagDraft.trim().replace(/\s+/g, '_');
-    if (!tag) return;
-
-    const currentTags = draft.trim().split(/\s+/).filter(Boolean);
-    if (!currentTags.some((current) => current.toLowerCase() === tag.toLowerCase())) {
-      setDraft([...currentTags, tag].join(' '));
-      setAddedTags([...addedTags, tag]);
-    }
-    rememberTag(tag);
+    appendTag(tagDraft);
     setTagDraft('');
     setTagSuggestions([]);
   };
@@ -175,7 +284,8 @@ export function SearchSheet({
       onClose();
       return;
     }
-    if (addedTags.length > 0) {
+    if (addedTags.length > 0 || mainSuggestionSelected) {
+      rememberSearch(raw);
       onApplySearch(raw);
       onClose();
       return;
@@ -185,6 +295,7 @@ export function SearchSheet({
       const { tags } = await optimizeSearchQuery(raw);
       const finalTags = tags || raw;
       rememberTags(finalTags.split(/\s+/).filter(Boolean));
+      rememberSearch(finalTags);
       onApplySearch(finalTags);
       onClose();
     } finally {
@@ -276,15 +387,60 @@ export function SearchSheet({
             {tagSuggestions.length > 0 && (
               <div className="suggestion-list">
                 {tagSuggestions.map((suggestion) => (
-                  <button
-                    type="button"
-                    key={suggestion.name}
-                    className="suggestion-item"
-                    onClick={() => setTagDraft(suggestion.name)}
-                  >
-                    <span>{formatReadableName(suggestion.name)}</span>
-                  </button>
+                  <div className="suggestion-row" key={suggestion.name}>
+                    <button
+                      type="button"
+                      className="suggestion-item"
+                      onClick={() => setTagDraft(suggestion.name)}
+                    >
+                      <span>{formatReadableName(suggestion.name)}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className={`tag-favorite-btn ${favoriteTags.includes(suggestion.name) ? 'active' : ''}`}
+                      onClick={() => toggleFavoriteTag(suggestion.name)}
+                      aria-label={
+                        favoriteTags.includes(suggestion.name)
+                          ? `Remove ${suggestion.name} from favorite tags`
+                          : `Add ${suggestion.name} to favorite tags`
+                      }
+                      aria-pressed={favoriteTags.includes(suggestion.name)}
+                      title={favoriteTags.includes(suggestion.name) ? 'Unfavorite tag' : 'Favorite tag'}
+                    >
+                      <Star
+                        size={17}
+                        fill={favoriteTags.includes(suggestion.name) ? 'currentColor' : 'none'}
+                      />
+                    </button>
+                  </div>
                 ))}
+              </div>
+            )}
+
+            {favoriteTags.length > 0 && (
+              <div className="favorite-tags">
+                <div className="section-label">Favorite Tags</div>
+                <div className="favorite-tag-list">
+                  {favoriteTags.map((tag) => (
+                    <div className="favorite-tag-chip" key={tag}>
+                      <button
+                        type="button"
+                        className="favorite-tag-name"
+                        onClick={() => appendTag(tag)}
+                      >
+                        #{formatReadableName(tag)}
+                      </button>
+                      <button
+                        type="button"
+                        className="favorite-tag-remove"
+                        onClick={() => toggleFavoriteTag(tag)}
+                        aria-label={`Remove ${tag} from favorite tags`}
+                      >
+                        <X size={13} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
               </div>
             )}
 
@@ -301,6 +457,82 @@ export function SearchSheet({
           </button>
         </form>
 
+        {recentSearches.length > 0 && (
+          <div className="search-history-section">
+            <div className="search-history-header">
+              <div className="section-label">Recent Searches</div>
+              <button type="button" className="search-history-clear" onClick={clearRecentSearches}>
+                Clear
+              </button>
+            </div>
+            <div className="search-entry-list">
+              {recentSearches.map((search) => {
+                const isFavorite = favoriteSearches.some(
+                  (favorite) => favorite.toLowerCase() === search.toLowerCase()
+                );
+                return (
+                  <div className="search-entry-row recent-search-row" key={search}>
+                    <button
+                      type="button"
+                      className="search-entry-query"
+                      onClick={() => selectSearch(search)}
+                      title={search}
+                    >
+                      {search}
+                    </button>
+                    <button
+                      type="button"
+                      className={`search-entry-action ${isFavorite ? 'active' : ''}`}
+                      onClick={() => toggleFavoriteSearch(search)}
+                      aria-label={isFavorite ? `Unfavorite search ${search}` : `Favorite search ${search}`}
+                      aria-pressed={isFavorite}
+                    >
+                      <Star size={16} fill={isFavorite ? 'currentColor' : 'none'} />
+                    </button>
+                    <button
+                      type="button"
+                      className="search-entry-remove"
+                      onClick={() => removeRecentSearch(search)}
+                      aria-label={`Remove recent search ${search}`}
+                    >
+                      <X size={15} />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {favoriteSearches.length > 0 && (
+          <div className="search-history-section">
+            <div className="section-label">Favorite Searches</div>
+            <div className="search-entry-list">
+              {favoriteSearches.map((search) => (
+                <div className="search-entry-row" key={search}>
+                  <button
+                    type="button"
+                    className="search-entry-query"
+                    onClick={() => selectSearch(search)}
+                    title={search}
+                  >
+                    {search}
+                  </button>
+                  <button
+                    type="button"
+                    className="search-entry-action active"
+                    onClick={() => toggleFavoriteSearch(search)}
+                    aria-label={`Unfavorite search ${search}`}
+                    aria-pressed="true"
+                  >
+                    <Star size={16} fill="currentColor" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         <div>
           <div className="section-label">Popular Tags ({mode.toUpperCase()})</div>
           <div className="quick-tags">
@@ -310,8 +542,7 @@ export function SearchSheet({
                 className="tag-chip"
                 onClick={() => {
                   rememberTag(tag);
-                  onApplySearch(tag);
-                  onClose();
+                  selectSearch(tag);
                 }}
               >
                 #{tag}
@@ -351,37 +582,6 @@ export function SearchSheet({
           </button>
         </div>
 
-        <div>
-          <div className="section-label">Optional API Credentials (Gelbooru / Danbooru)</div>
-          <div className="creds-grid">
-            <input
-              className="creds-input"
-              placeholder="Gelbooru User ID"
-              value={creds.gelbooruUserId}
-              onChange={(e) => onUpdateCreds({ ...creds, gelbooruUserId: e.target.value })}
-            />
-            <input
-              className="creds-input"
-              placeholder="Gelbooru API Key"
-              type="password"
-              value={creds.gelbooruApiKey}
-              onChange={(e) => onUpdateCreds({ ...creds, gelbooruApiKey: e.target.value })}
-            />
-            <input
-              className="creds-input"
-              placeholder="Danbooru Login"
-              value={creds.danbooruLogin}
-              onChange={(e) => onUpdateCreds({ ...creds, danbooruLogin: e.target.value })}
-            />
-            <input
-              className="creds-input"
-              placeholder="Danbooru API Key"
-              type="password"
-              value={creds.danbooruApiKey}
-              onChange={(e) => onUpdateCreds({ ...creds, danbooruApiKey: e.target.value })}
-            />
-          </div>
-        </div>
       </div>
     </div>
   );

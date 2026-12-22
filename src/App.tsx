@@ -109,15 +109,6 @@ export default function App() {
     );
   }, []);
 
-  const handleUpdateCreds = (next: ApiCredentials) => {
-    setCreds(next);
-    try {
-      localStorage.setItem(CREDS_KEY, JSON.stringify(next));
-    } catch {
-      // ignore storage errors
-    }
-  };
-
   const handleToggleFavorite = (post: BooruPost) => {
     const next = favorites.some((favorite) => favorite.uid === post.uid)
       ? favorites.filter((favorite) => favorite.uid !== post.uid)
@@ -547,7 +538,6 @@ export default function App() {
           onClearWatched={handleClearWatched}
           onApplySearch={(q) => setQuery(q)}
           onToggleSource={handleToggleSource}
-          onUpdateCreds={handleUpdateCreds}
         />
       </div>
     </div>
