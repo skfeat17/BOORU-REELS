@@ -19,6 +19,8 @@ import { fetchRelatedPosts, proxyMediaUrl } from '../api';
 
 interface ReelCardProps {
   post: BooruPost;
+  favoriteUids: Set<string>;
+  onToggleFavorite: (post: BooruPost) => void;
   isActive: boolean;
   isNear: boolean;
   hideOverlays: boolean;
@@ -29,11 +31,10 @@ interface ReelCardProps {
   onTagClick: (tag: string) => void;
 }
 
-export function ReelCard({ post, isActive, isNear, hideOverlays, muted, onToggleMute, onRelatedLoaded, creds, onTagClick }: ReelCardProps) {
+export function ReelCard({ post, favoriteUids, onToggleFavorite, isActive, isNear, hideOverlays, muted, onToggleMute, onRelatedLoaded, creds, onTagClick }: ReelCardProps) {
   const [slides, setSlides] = useState<BooruPost[]>([post]);
   const [slideIdx, setSlideIdx] = useState(0);
   const [loadingLinked, setLoadingLinked] = useState(false);
-  const [liked, setLiked] = useState(false);
   const [burstKey, setBurstKey] = useState(0);
   const [paused, setPaused] = useState(false);
   const [readyMap, setReadyMap] = useState<Record<string, boolean>>({});
@@ -54,6 +55,7 @@ export function ReelCard({ post, isActive, isNear, hideOverlays, muted, onToggle
 
   const hasLinks = Boolean(post.parentId || post.hasChildren);
   const currentPost = slides[slideIdx] || post;
+  const liked = favoriteUids.has(currentPost.uid);
 
   // Lazily fetch parent/child posts when this reel becomes active
   useEffect(() => {
@@ -255,7 +257,7 @@ export function ReelCard({ post, isActive, isNear, hideOverlays, muted, onToggle
   };
 
   const handleDoubleClick = () => {
-    setLiked(true);
+    if (!liked) onToggleFavorite(currentPost);
     setBurstKey((k) => k + 1);
   };
 
@@ -538,8 +540,9 @@ export function ReelCard({ post, isActive, isNear, hideOverlays, muted, onToggle
       <div className="action-rail">
         <button
           className="rail-btn"
-          onClick={() => setLiked((v) => !v)}
-          aria-label="Like post"
+          onClick={() => onToggleFavorite(currentPost)}
+          aria-label={liked ? 'Unlike post' : 'Like post'}
+          aria-pressed={liked}
         >
           <span className={`rail-circle ${liked ? 'liked' : ''}`}>
             <Heart size={20} fill={liked ? 'currentColor' : 'none'} />

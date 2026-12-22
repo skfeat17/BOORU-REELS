@@ -687,7 +687,7 @@ img.media-el {
   color: #fb7185;
 }
 
-/* Two Floating Bottom Bars */
+/* Floating media and liked reels navigation */
 .bottom-bars {
   position: absolute;
   left: 16px;
@@ -695,8 +695,8 @@ img.media-el {
   bottom: max(16px, env(safe-area-inset-bottom));
   z-index: 30;
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
   pointer-events: none;
 }
 
@@ -781,6 +781,7 @@ img.media-el {
 
 .search-box input {
   flex: 1;
+  min-width: 0;
   height: 100%;
   border: none;
   background: transparent;
@@ -826,6 +827,44 @@ img.media-el {
 
 .suggestion-item:hover {
   background: rgba(255, 255, 255, 0.07);
+}
+
+.tag-builder {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tag-entry-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+}
+
+.add-tag-btn {
+  height: 46px;
+  padding: 0 12px;
+  border-radius: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  background: #292932;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.add-tag-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.added-tags-note {
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
 }
 
 .source-toggles {

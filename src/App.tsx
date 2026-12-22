@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Eye, EyeOff, Film, Flame, Image as ImageIcon, RefreshCw, Search, ShieldCheck, X } from 'lucide-react';
+import { Eye, EyeOff, Film, Flame, Heart, Image as ImageIcon, RefreshCw, Search, ShieldCheck, X } from 'lucide-react';
 import type { ApiCredentials, BooruPost, ContentMode, MediaKind, SourceName } from './types';
 import { fetchCombinedPosts, proxyMediaUrl } from './api';
 import { ReelCard } from './components/ReelCard';
@@ -7,7 +7,10 @@ import { SearchSheet } from './components/SearchSheet';
 
 const CREDS_KEY = 'booru-reels-creds';
 const WATCHED_KEY = 'booru-reels-watched';
+const FAVORITES_KEY = 'booru-reels-favorites';
 const MAX_WATCHED = 2000;
+const KEEP_PREVIOUS_VIDEOS = 20;
+const SCROLL_IDLE_MS = 350;
 
 const DEFAULT_CREDS: ApiCredentials = {
   gelbooruUserId: '',
@@ -35,15 +38,36 @@ function loadWatched(): string[] {
   }
 }
 
+function loadFavorites(): BooruPost[] {
+  try {
+    const raw = localStorage.getItem(FAVORITES_KEY);
+    const parsed: unknown = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed)
+      ? parsed.filter(
+          (post): post is BooruPost =>
+            post !== null &&
+            typeof post === 'object' &&
+            typeof post.uid === 'string' &&
+            typeof post.fileUrl === 'string' &&
+            Array.isArray(post.tags)
+        )
+      : [];
+  } catch {
+    return [];
+  }
+}
+
 export default function App() {
   const [mode, setMode] = useState<ContentMode>('sfw');
   const [mediaKind, setMediaKind] = useState<MediaKind>('static');
+  const [activeTab, setActiveTab] = useState<'feed' | 'favorites'>('feed');
   const [query, setQuery] = useState('');
   const [sources, setSources] = useState<SourceName[]>(['gelbooru', 'danbooru']);
   const [creds, setCreds] = useState<ApiCredentials>(loadCreds);
   const [searchOpen, setSearchOpen] = useState(false);
 
   const [posts, setPosts] = useState<BooruPost[]>([]);
+  const [favorites, setFavorites] = useState<BooruPost[]>(loadFavorites);
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -63,6 +87,10 @@ export default function App() {
   const groupedRef = useRef<Set<string>>(new Set());
   const prefetchedRef = useRef<Set<string>>(new Set());
   const isFetchingRef = useRef(false);
+  const trimTimeoutRef = useRef<number | null>(null);
+
+  const visiblePosts = activeTab === 'favorites' ? favorites : posts;
+  const favoriteUids = new Set(favorites.map((post) => post.uid));
 
   const handleRelatedLoaded = useCallback((parentUid: string, relatedUids: string[]) => {
     if (relatedUids.length === 0) return;
@@ -90,6 +118,18 @@ export default function App() {
     }
   };
 
+  const handleToggleFavorite = (post: BooruPost) => {
+    const next = favorites.some((favorite) => favorite.uid === post.uid)
+      ? favorites.filter((favorite) => favorite.uid !== post.uid)
+      : [post, ...favorites];
+    setFavorites(next);
+    try {
+      localStorage.setItem(FAVORITES_KEY, JSON.stringify(next));
+    } catch {
+      // ignore storage errors
+    }
+  };
+
   const handleClearWatched = () => {
     watchedSetRef.current = new Set();
     setWatchedCount(0);
@@ -100,14 +140,16 @@ export default function App() {
     }
   };
 
-  const markWatched = useCallback((uid: string) => {
-    if (watchedSetRef.current.has(uid)) return;
-    watchedSetRef.current.add(uid);
-    const arr = Array.from(watchedSetRef.current);
-    const trimmed = arr.length > MAX_WATCHED ? arr.slice(arr.length - MAX_WATCHED) : arr;
-    if (trimmed.length !== arr.length) {
-      watchedSetRef.current = new Set(trimmed);
+  const markWatchedBatch = useCallback((uids: string[]) => {
+    const nextSet = new Set(watchedSetRef.current);
+    for (const uid of uids) {
+      nextSet.add(uid);
     }
+    if (nextSet.size === watchedSetRef.current.size) return;
+
+    const arr = Array.from(nextSet);
+    const trimmed = arr.length > MAX_WATCHED ? arr.slice(arr.length - MAX_WATCHED) : arr;
+    watchedSetRef.current = new Set(trimmed);
     setWatchedCount(trimmed.length);
     try {
       localStorage.setItem(WATCHED_KEY, JSON.stringify(trimmed));
@@ -116,20 +158,25 @@ export default function App() {
     }
   }, []);
 
+  const markWatched = useCallback((uid: string) => {
+    markWatchedBatch([uid]);
+  }, [markWatchedBatch]);
+
   // Record the currently active post as watched in localStorage
   useEffect(() => {
+    if (activeTab !== 'feed') return;
     const activePost = posts[activeIndex];
     if (!activePost) return;
     const timer = setTimeout(() => {
       markWatched(activePost.uid);
     }, 500);
     return () => clearTimeout(timer);
-  }, [activeIndex, posts, markWatched]);
+  }, [activeIndex, activeTab, posts, markWatched]);
 
   // Background prefetcher: prioritize active item by only fetching tiny thumbnails
   // for further-out items and only preloading full media for the very next post.
   useEffect(() => {
-    const upcoming = posts.slice(activeIndex + 1, activeIndex + 4);
+    const upcoming = visiblePosts.slice(activeIndex + 1, activeIndex + 4);
     upcoming.forEach((p, i) => {
       if (prefetchedRef.current.has(p.uid)) return;
       prefetchedRef.current.add(p.uid);
@@ -149,7 +196,7 @@ export default function App() {
         }
       }
     });
-  }, [activeIndex, posts]);
+  }, [activeIndex, visiblePosts]);
 
   const handleToggleSource = (source: SourceName) => {
     setSources((prev) => {
@@ -167,6 +214,10 @@ export default function App() {
       isFetchingRef.current = true;
 
       if (reset) {
+        if (trimTimeoutRef.current !== null) {
+          window.clearTimeout(trimTimeoutRef.current);
+          trimTimeoutRef.current = null;
+        }
         setLoading(true);
         setErrorMsg('');
         seenRef.current = new Set();
@@ -244,10 +295,46 @@ export default function App() {
     const el = feedRef.current;
     if (!el) return;
     const idx = Math.round(el.scrollTop / Math.max(1, el.clientHeight));
-    if (idx !== activeIndex && idx >= 0 && idx < posts.length) {
+
+    if (idx !== activeIndex && idx >= 0 && idx < visiblePosts.length) {
       setActiveIndex(idx);
     }
+
+    if (trimTimeoutRef.current !== null) {
+      window.clearTimeout(trimTimeoutRef.current);
+      trimTimeoutRef.current = null;
+    }
+    if (activeTab === 'feed') {
+      trimTimeoutRef.current = window.setTimeout(() => {
+        const feed = feedRef.current;
+        if (!feed) return;
+
+        const currentIndex = Math.round(feed.scrollTop / Math.max(1, feed.clientHeight));
+        const previousVideos = posts.slice(0, currentIndex).filter((post) => post.isVideo);
+        const expiredVideos = previousVideos.slice(
+          0,
+          Math.max(0, previousVideos.length - KEEP_PREVIOUS_VIDEOS)
+        );
+        if (expiredVideos.length > 0) {
+          const expiredUids = new Set(expiredVideos.map((post) => post.uid));
+          markWatchedBatch(Array.from(expiredUids));
+          expiredUids.forEach((uid) => prefetchedRef.current.delete(uid));
+          const nextScrollTop = Math.max(
+            0,
+            feed.scrollTop - expiredVideos.length * feed.clientHeight
+          );
+          setPosts((prev) => prev.filter((post) => !expiredUids.has(post.uid)));
+          setActiveIndex(Math.max(0, currentIndex - expiredVideos.length));
+          requestAnimationFrame(() => {
+            if (feedRef.current) feedRef.current.scrollTop = nextScrollTop;
+          });
+        }
+        trimTimeoutRef.current = null;
+      }, SCROLL_IDLE_MS);
+    }
+
     if (
+      activeTab === 'feed' &&
       hasMore &&
       !loading &&
       !loadingMore &&
@@ -260,7 +347,7 @@ export default function App() {
 
   useEffect(() => {
     const node = sentinelRef.current;
-    if (!node || !hasMore || loading || loadingMore) return;
+    if (activeTab !== 'feed' || !node || !hasMore || loading || loadingMore) return;
     const obs = new IntersectionObserver(
       (entries) => {
         if (entries[0]?.isIntersecting && !isFetchingRef.current) {
@@ -271,7 +358,7 @@ export default function App() {
     );
     obs.observe(node);
     return () => obs.disconnect();
-  }, [hasMore, loading, loadingMore, page, loadPosts]);
+  }, [activeTab, hasMore, loading, loadingMore, page, loadPosts]);
 
   return (
     <div className="app-shell">
@@ -332,7 +419,7 @@ export default function App() {
           className="reel-feed"
           onScroll={handleFeedScroll}
         >
-          {loading ? (
+          {activeTab === 'feed' && loading ? (
             <div className="reel-skeleton" aria-label="Loading feed">
               <div className="skeleton-media-box skeleton-bg" />
               <div className="skeleton-rail">
@@ -345,27 +432,35 @@ export default function App() {
                 <div className="skeleton-line skeleton-bg" style={{ width: '74%' }} />
               </div>
             </div>
-          ) : posts.length === 0 ? (
+          ) : visiblePosts.length === 0 ? (
             <div className="center-state">
-              <p style={{ color: '#fafafa', fontWeight: 600 }}>No unwatched posts found</p>
-              <p style={{ fontSize: 13 }}>
-                {errorMsg || 'Try another tag, or clear your watched history in Search.'}
+              <p style={{ color: '#fafafa', fontWeight: 600 }}>
+                {activeTab === 'favorites' ? 'No liked reels yet' : 'No unwatched posts found'}
               </p>
-              <button
-                className="primary-btn"
-                style={{ padding: '0 20px', marginTop: 6 }}
-                onClick={() => loadPosts(1, true)}
-              >
-                <RefreshCw size={15} />
-                <span>Retry</span>
-              </button>
+              <p style={{ fontSize: 13 }}>
+                {activeTab === 'favorites'
+                  ? 'Tap the heart on any image, GIF, or video to save it here.'
+                  : errorMsg || 'Try another tag, or clear your watched history in Search.'}
+              </p>
+              {activeTab === 'feed' && (
+                <button
+                  className="primary-btn"
+                  style={{ padding: '0 20px', marginTop: 6 }}
+                  onClick={() => loadPosts(1, true)}
+                >
+                  <RefreshCw size={15} />
+                  <span>Retry</span>
+                </button>
+              )}
             </div>
           ) : (
             <>
-              {posts.map((post, idx) => (
+              {visiblePosts.map((post, idx) => (
                 <ReelCard
                   key={post.uid}
                   post={post}
+                  favoriteUids={favoriteUids}
+                  onToggleFavorite={handleToggleFavorite}
                   isActive={idx === activeIndex}
                   isNear={Math.abs(idx - activeIndex) <= 1}
                   hideOverlays={hideOverlays}
@@ -376,42 +471,68 @@ export default function App() {
                   onTagClick={(tag) => setQuery(tag)}
                 />
               ))}
-              <div ref={sentinelRef} style={{ height: 1 }} />
-              {loadingMore && (
-                <div
-                  style={{
-                    height: 80,
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                  }}
-                >
-                  <div className="spinner" />
-                </div>
+              {activeTab === 'feed' && (
+                <>
+                  <div ref={sentinelRef} style={{ height: 1 }} />
+                  {loadingMore && (
+                    <div
+                      style={{
+                        height: 80,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                      }}
+                    >
+                      <div className="spinner" />
+                    </div>
+                  )}
+                </>
               )}
             </>
           )}
         </main>
 
-        {/* Two Floating Bottom Bars: Static Image & GIF */}
+        {/* Media feed and liked reels navigation */}
         {!hideOverlays && (
-        <nav className="bottom-bars" aria-label="Media type switcher">
-          <button
-            className={`bottom-bar-pill ${mediaKind === 'static' ? 'active' : ''}`}
-            onClick={() => setMediaKind('static')}
-          >
-            <ImageIcon size={18} />
-            <span>Images</span>
-          </button>
+          <nav className="bottom-bars" aria-label="Media and liked reels">
+            <button
+              className={`bottom-bar-pill ${activeTab === 'feed' && mediaKind === 'static' ? 'active' : ''}`}
+              onClick={() => {
+                setActiveTab('feed');
+                setMediaKind('static');
+                setActiveIndex(0);
+                feedRef.current?.scrollTo({ top: 0 });
+              }}
+            >
+              <ImageIcon size={18} />
+              <span>Images</span>
+            </button>
 
-          <button
-            className={`bottom-bar-pill ${mediaKind === 'gif' ? 'active' : ''}`}
-            onClick={() => setMediaKind('gif')}
-          >
-            <Film size={18} />
-            <span>GIFs</span>
-          </button>
-        </nav>
+            <button
+              className={`bottom-bar-pill ${activeTab === 'favorites' ? 'active' : ''}`}
+              onClick={() => {
+                setActiveTab('favorites');
+                setActiveIndex(0);
+                feedRef.current?.scrollTo({ top: 0 });
+              }}
+            >
+              <Heart size={18} />
+              <span>Liked</span>
+            </button>
+
+            <button
+              className={`bottom-bar-pill ${activeTab === 'feed' && mediaKind === 'gif' ? 'active' : ''}`}
+              onClick={() => {
+                setActiveTab('feed');
+                setMediaKind('gif');
+                setActiveIndex(0);
+                feedRef.current?.scrollTo({ top: 0 });
+              }}
+            >
+              <Film size={18} />
+              <span>GIFs</span>
+            </button>
+          </nav>
         )}
 
         {/* Modern Search & Source Sheet */}
