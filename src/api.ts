@@ -6,6 +6,9 @@ const UNSUPPORTED_EXTS = new Set(['zip', 'swf', 'rar']);
 
 export function proxyMediaUrl(url: string): string {
   if (!url) return '';
+  // Danbooru media is hosted on its CDN and can be displayed directly by the browser.
+  // This keeps large image/video responses out of the Render media proxy.
+  if (/^https?:\/\/(?:cdn\.)?donmai\.us\//i.test(url)) return url;
   if (url.startsWith('/api/media')) return url;
   return `/api/media?url=${encodeURIComponent(url)}`;
 }

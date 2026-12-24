@@ -229,9 +229,12 @@ export function SearchSheet({
   };
 
   const selectSearch = (search: string) => {
+    rememberSearch(search);
     setDraft(search);
     setAddedTags([]);
     setMainSuggestionSelected(true);
+    onApplySearch(search);
+    onClose();
   };
 
   const toggleFavoriteTag = (tag: string) => {

@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Danbooru direct media test</title>
+  <style>
+    :root { color-scheme: dark; font: 15px/1.5 system-ui, sans-serif; background: #101114; color: #eee; }
+    body { max-width: 980px; margin: 32px auto; padding: 0 16px; }
+    h1 { font-size: 1.5rem; }
+    button { padding: 9px 14px; border: 0; border-radius: 8px; cursor: pointer; }
+    #status { color: #bbb; }
+    #grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; }
+    article { background: #1b1d22; padding: 12px; border-radius: 10px; min-width: 0; }
+    img { display: block; width: 100%; height: 300px; object-fit: contain; background: #08090b; }
+    .result { font-size: 13px; color: #bbb; overflow-wrap: anywhere; }
+    a { color: #9bc7ff; }
+  </style>
+</head>
+<body>
+  <h1>Danbooru direct media test</h1>
+  <p>This fetches up to 6 public, general-rated posts from Danbooru, then loads each image directly from its CDN URL. The image bytes do not pass through this app’s <code>/api/media</code> proxy.</p>
+  <button id="load">Load test images</button>
+  <p id="status">Ready. Click the button to start.</p>
+  <section id="grid"></section>
+  <script>
+    const status = document.querySelector('#status');
+    const grid = document.querySelector('#grid');
+    document.querySelector('#load').addEventListener('click', async () => {
+      grid.replaceChildren();
+      status.textContent = 'Loading post metadata from Danbooru…';
+      try {
+        const response = await fetch('https://danbooru.donmai.us/posts.json?tags=rating%3Ag+order%3Aid_desc&limit=6');
+        if (!response.ok) throw new Error(`Danbooru API returned HTTP ${response.status}`);
+        const posts = await response.json();
+        const usable = posts.filter(post => post.large_file_url || post.file_url);
+        if (!usable.length) throw new Error('No public image URLs were returned.');
+        status.textContent = `Got ${usable.length} posts. Waiting for direct CDN image results…`;
+        let finished = 0;
+        for (const post of usable) {
+          const url = post.large_file_url || post.file_url;
+          const card = document.createElement('article');
+          const image = document.createElement('img');
+          image.loading = 'lazy';
+          image.alt = `Danbooru post ${post.id}`;
+          const result = document.createElement('p');
+          result.className = 'result';
+          result.textContent = `Post ${post.id}: loading direct CDN URL…`;
+          image.addEventListener('load', () => {
+            finished++;
+            result.textContent = `Post ${post.id}: loaded directly (${image.naturalWidth}×${image.naturalHeight}).`;
+            status.textContent = `${finished}/${usable.length} direct image requests completed.`;
+          });
+          image.addEventListener('error', () => {
+            finished++;
+            result.textContent = `Post ${post.id}: direct image failed or was blocked by the CDN/browser.`;
+            status.textContent = `${finished}/${usable.length} direct image requests completed.`;
+          });
+          const link = document.createElement('a');
+          link.href = `https://danbooru.donmai.us/posts/${post.id}`;
+          link.target = '_blank';
+          link.rel = 'noopener noreferrer';
+          link.textContent = `Open post ${post.id}`;
+          card.append(image, result, link);
+          grid.append(card);
+          image.src = url;
+        }
+      } catch (error) {
+        status.textContent = `Test failed: ${error.message}`;
+      }
+    });
+  </script>
+</body>
+</html>
